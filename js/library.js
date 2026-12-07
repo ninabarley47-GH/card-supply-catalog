@@ -147,11 +147,13 @@ export async function initializeLibraryShell() {
     const colors = Object.values(colorsById);
     initializeAddColorWorkflow(colorsById);
     initializeAddDspWorkflow(colorsById, paperPacks, owners);
-    const refreshUncatalogedPackFinder = await initializeUncatalogedPackFinder(paperPacks);
-
     if (paperPackLibrary) {
       renderPaperPackLibrary(paperPackLibrary, paperPacks, colorsById);
       const librarySearch = initializeLibrarySearch(paperPackLibrary, paperPacks, colorsById, owners, tagCatalog);
+      const refreshUncatalogedPackFinder = initializeUncatalogedPackFinder(paperPacks);
+      hydratePaperPackImageSources(paperPacks, { preferThumbnail: true })
+        .then(librarySearch.renderCurrent)
+        .catch((error) => console.warn("Paper metadata loaded, but Paper images could not be hydrated.", error));
       initializePatternExpansionControls(librarySearch.renderCurrent);
       initializeDetailPanel(paperPackLibrary, paperPacks, colorsById, librarySearch.renderCurrent);
       initializePaperPackSaves(paperPackLibrary, paperPacks, colorsById, librarySearch.renderCurrent);
@@ -245,7 +247,7 @@ function updateExpandAllPatternsButton(button) {
   button.setAttribute("aria-pressed", `${areAllLibraryPatternsExpanded}`);
 }
 
-async function initializeUncatalogedPackFinder(paperPacks) {
+function initializeUncatalogedPackFinder(paperPacks) {
   const findButton = document.querySelector("[data-find-uncataloged-packs]");
   const availabilityMessage = document.querySelector("[data-find-uncataloged-packs-availability]");
   const panel = document.querySelector("[data-uncataloged-packs]");
@@ -270,8 +272,6 @@ async function initializeUncatalogedPackFinder(paperPacks) {
       availabilityMessage.textContent = presentation.message;
     }
   };
-
-  await refreshAvailability();
 
   let scannedFolders = [];
   let ignoredFolderIds = new Set();
@@ -379,6 +379,14 @@ async function initializeUncatalogedPackFinder(paperPacks) {
 
       message.textContent = `${folder.paperPackName} could not be ${restoreButton ? "restored" : "ignored"} permanently.`;
       message.dataset.tone = "error";
+    }
+  });
+
+  refreshAvailability().catch(() => {
+    findButton.disabled = true;
+    if (availabilityMessage) {
+      availabilityMessage.hidden = false;
+      availabilityMessage.textContent = "Image folder availability could not be checked.";
     }
   });
 
@@ -550,11 +558,6 @@ async function loadPaperPacks() {
   const ownership = await migrateCatalogOwnership(basePaperPacks, savedPaperPacks, seedOwners);
   const paperPacks = await mergePaperPacks(ownership.basePaperPacks, ownership.savedPaperPacks);
 
-  try {
-    await hydratePaperPackImageSources(paperPacks, { preferThumbnail: true });
-  } catch (error) {
-    console.warn("Paper metadata loaded, but Paper images could not be hydrated.", error);
-  }
   return { paperPacks, owners: ownership.owners };
 }
 
