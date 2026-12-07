@@ -872,6 +872,9 @@ function createSetFormView() {
   const recentlyAddedLabel = document.createElement('label');
   recentlyAddedLabel.className = 'card-add-favorite-field';
   recentlyAddedLabel.append(recentlyAdded, document.createTextNode('Recently Added'));
+  const statusFields = document.createElement('div');
+  statusFields.className = 'form-checkbox-row';
+  statusFields.append(favoriteLabel, recentlyAddedLabel);
   const imageControls = document.createElement('section');
   imageControls.className = 'stamp-set-image-controls';
   const imageHeading = document.createElement('h4');
@@ -910,7 +913,7 @@ function createSetFormView() {
   const message = document.createElement('p');
   message.className = 'form-message';
   message.setAttribute('role', 'status');
-  fields.append(createField('Set Name', name), createField('Owner', owner, newOwner), createField('Brand', brand), createField('Purchased From', purchasedFrom), createField('Release Year', releaseYear), favoriteLabel, recentlyAddedLabel, imageControls, toolTypes, tags, cardPicker.section, message);
+  fields.append(createField('Set Name', name), createField('Owner', owner, newOwner), createField('Brand', brand), createField('Purchased From', purchasedFrom), createField('Release Year', releaseYear), statusFields, imageControls, toolTypes, tags, cardPicker.section, message);
   const actions = document.createElement('div');
   actions.className = 'card-add-actions';
   const cancel = document.createElement('button');

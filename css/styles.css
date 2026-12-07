@@ -1182,6 +1182,13 @@ h6 {
   padding: var(--space-5);
 }
 
+.form-checkbox-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-5);
+}
+
 .form-summary,
 .field-help {
   margin: 0;

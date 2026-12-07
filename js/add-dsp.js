@@ -533,7 +533,7 @@ export function buildPaperPackFromForm(formData, colorsById, selectedImages = []
       availability: formData.get("availability") || "available",
       refillAvailable: parseOptionalBoolean(formData.get("refillAvailable")),
       recentlyAdded: formData.get("recentlyAdded") === "on",
-      favorite: editingPaperPack?.favorite === true,
+      favorite: formData.has("favorite") ? formData.get("favorite") === "on" : editingPaperPack?.favorite === true,
       ...(brand === undefined ? {} : { brand }),
       ...(purchasedFrom === undefined ? {} : { purchasedFrom }),
       tagIds,
@@ -592,6 +592,7 @@ function fillPaperPackForm(form, paperPack, colorsById, owners = []) {
   form.elements.patternCount.value = paperPack.patternCount || 1;
   form.elements.availability.value = paperPack.availability || "available";
   form.elements.refillAvailable.value = formatOptionalBoolean(paperPack.refillAvailable);
+  form.elements.favorite.checked = paperPack.favorite === true;
   form.elements.colors.value = (paperPack.colors || [])
     .map((colorId) => colorsById[colorId]?.name || colorId)
     .join(", ");

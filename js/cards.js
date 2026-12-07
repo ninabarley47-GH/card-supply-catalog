@@ -584,7 +584,9 @@ export function createAddCardView({ owners = [], tagCatalog, loadStampDieSets = 
   recentlyAdded.type = 'checkbox';
   recentlyAdded.name = 'recentlyAdded';
   recentlyAdded.defaultChecked = true;
-  const recentField = createFavoriteField(recentlyAdded, 'Recently Added');
+  const statusFields = document.createElement('div');
+  statusFields.className = 'form-checkbox-row';
+  statusFields.append(createFavoriteField(favorite), createFavoriteField(recentlyAdded, 'Recently Added'));
   dimensions.append(
     createAddCardField('Width (inches)', width),
     createAddCardField('Height (inches)', height)
@@ -595,8 +597,7 @@ export function createAddCardView({ owners = [], tagCatalog, loadStampDieSets = 
     createAddCardField('Status', status),
     createAddCardField('Card Size', sizePreset),
     dimensions,
-    createFavoriteField(favorite),
-    recentField
+    statusFields
   );
   const tagPicker = createTagPicker({
     label: 'Tags',
