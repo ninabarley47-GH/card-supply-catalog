@@ -56,6 +56,7 @@ export async function initializeCardLibrary({ paperPacks = [], owners = [] } = {
   let tagCatalog = await loadGlobalTagCatalog();
   const addCardView = createAddCardView({ owners, tagCatalog });
   const cards = [];
+  let cardsReady = false;
   let pendingUncatalogedCardPath = '';
   addCardView.releaseRetiredImage = card => {
     if (card && !cards.includes(card)) clearImageReferenceObjectUrls(card);
@@ -92,6 +93,8 @@ export async function initializeCardLibrary({ paperPacks = [], owners = [] } = {
   }
 
   const renderCurrent = () => {
+    if (!cardsReady) return;
+
     renderGlobalTagFilter(tagFilter, tagCatalog, { inputPrefix: 'card-library', optionsDataAttribute: 'cardTagFilterOptions', items: cards });
     const selectedTags = readGlobalTagFilter(tagFilter);
     const favoritesOnly = favoritesButton?.getAttribute('aria-pressed') === 'true';
@@ -136,6 +139,7 @@ export async function initializeCardLibrary({ paperPacks = [], owners = [] } = {
     sortCards(savedCards);
     const previousCards = [...cards];
     cards.splice(0, cards.length, ...savedCards);
+    cardsReady = true;
     renderCurrent();
     if (!detailView.overlay.hidden) {
       const selected = findCard(cards, detailView.overlay.dataset.selectedCardId);
@@ -144,13 +148,6 @@ export async function initializeCardLibrary({ paperPacks = [], owners = [] } = {
     previousCards.filter(card => card !== addCardView.existingCard).forEach(clearImageReferenceObjectUrls);
     document.dispatchEvent(new CustomEvent('catalog:cards-updated'));
   };
-
-  try {
-    await stampNames.refresh(false);
-    await reloadCards();
-  } catch (error) {
-    renderCardLibraryError(gallery);
-  }
 
   document.addEventListener('catalog:card-image-library-selected', async () => {
     await hydrateCardImageSources(cards, { preferThumbnail: true });
@@ -460,6 +457,15 @@ export async function initializeCardLibrary({ paperPacks = [], owners = [] } = {
       closeCardDetail();
     }
   });
+
+  void (async () => {
+    try {
+      await stampNames.refresh(false);
+      await reloadCards();
+    } catch (error) {
+      renderCardLibraryError(gallery);
+    }
+  })();
 
   return cards;
 }

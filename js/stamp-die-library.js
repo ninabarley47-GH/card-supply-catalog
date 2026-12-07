@@ -367,7 +367,6 @@ export async function initializeStampDieLibrary(services = {}) {
       const [records, nextCatalog] = await Promise.all([
         storage.loadSavedStampDieSets(), storage.loadGlobalTagCatalog()
       ]);
-      await storage.hydrateStampImages(records, {}, { preferThumbnail: true });
       clearStampImageSources(displayedRecords);
       displayedRecords = records;
       if (!view.dialog.open) catalog = nextCatalog;
@@ -375,6 +374,16 @@ export async function initializeStampDieLibrary(services = {}) {
       filters.refreshYears(records);
       renderCurrent();
       if (selectedSetId) renderDetail(records, nextCatalog);
+      storage.hydrateStampImages(records, {}, { preferThumbnail: true })
+        .then(() => {
+          if (displayedRecords === records) {
+            renderCurrent();
+            if (selectedSetId) renderDetail(records, nextCatalog);
+          } else {
+            clearStampImageSources(records);
+          }
+        })
+        .catch((error) => console.warn('Stamp Set records loaded, but images could not be hydrated.', error));
     } catch {
       status.dataset.tone = 'error';
       status.textContent = 'Sets could not be loaded. Reload to try again.';
