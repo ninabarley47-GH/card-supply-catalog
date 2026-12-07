@@ -117,12 +117,16 @@ test('Detail binding upgrades a displayed thumbnail without revoking it', async 
   } finally { clearImageReferenceObjectUrls(record); }
 });
 
-test('actual Library initialization opts into thumbnails; Edit and cover-sheet paths request originals', async () => {
+test('Library catalogs render before background image hydration; Edit and cover-sheet paths request originals', async () => {
   const read = name => readFile(new URL(name, import.meta.url), 'utf8');
   const [paper, cards, stamps, add, cover] = await Promise.all(['library.js', 'cards.js', 'stamp-die-library.js', 'add-dsp.js', 'cover-sheet.js'].map(read));
   assert.match(paper, /await hydratePaperPackImageSources\(paperPacks, \{ preferThumbnail: true \}\)/);
   assert.match(cards, /await hydrateCardImageSources\(savedCards, \{ preferThumbnail: true \}\)/);
-  assert.match(stamps, /await storage.hydrateStampImages\(records, \{\}, \{ preferThumbnail: true \}\)/);
+  const cardSearchBinding = cards.indexOf("searchInput?.addEventListener('input', renderCurrent)");
+  const cardBackgroundLoad = cards.indexOf('void (async () =>', cardSearchBinding);
+  assert.ok(cardSearchBinding >= 0 && cardBackgroundLoad > cardSearchBinding, 'Card search binds before initial records and image hydration load');
+  const stampRefresh = stamps.slice(stamps.indexOf('async function refresh()'), stamps.indexOf('async function openForm('));
+  assert.match(stampRefresh, /renderCurrent\(\);[\s\S]*?storage\.hydrateStampImages\(records, \{\}, \{ preferThumbnail: true \}\)\s*\.then/);
   assert.match(cards, /ensureImageReferenceOriginal\(card\)\.then/);
   assert.match(stamps, /await storage.hydrateStampImages\(\[record\]\)/);
   for (const code of [add, cover]) assert.match(code, /\.map\(ensureImageReferenceOriginal\)/);

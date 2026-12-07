@@ -141,58 +141,78 @@ export async function initializeLibraryShell() {
   }
 
   try {
-    const [colorsById, ownership, tagCatalog] = await Promise.all([loadColors(), loadPaperPacks(), loadGlobalTagCatalog()]);
+    const [ownership, tagCatalog] = await Promise.all([loadPaperPacks(), loadGlobalTagCatalog()]);
+    const colorsById = {};
     const { paperPacks, owners } = ownership;
     ensureCanonicalPaperTagIds(paperPacks, tagCatalog);
-    const colors = Object.values(colorsById);
-    initializeAddColorWorkflow(colorsById);
-    initializeAddDspWorkflow(colorsById, paperPacks, owners);
+    let librarySearch;
+    let refreshUncatalogedPackFinder;
+
     if (paperPackLibrary) {
       renderPaperPackLibrary(paperPackLibrary, paperPacks, colorsById);
-      const librarySearch = initializeLibrarySearch(paperPackLibrary, paperPacks, colorsById, owners, tagCatalog);
-      const refreshUncatalogedPackFinder = initializeUncatalogedPackFinder(paperPacks);
+      librarySearch = initializeLibrarySearch(paperPackLibrary, paperPacks, colorsById, owners, tagCatalog);
+      refreshUncatalogedPackFinder = initializeUncatalogedPackFinder(paperPacks);
       hydratePaperPackImageSources(paperPacks, { preferThumbnail: true })
         .then(librarySearch.renderCurrent)
         .catch((error) => console.warn("Paper metadata loaded, but Paper images could not be hydrated.", error));
       initializePatternExpansionControls(librarySearch.renderCurrent);
       initializeDetailPanel(paperPackLibrary, paperPacks, colorsById, librarySearch.renderCurrent);
       initializePaperPackSaves(paperPackLibrary, paperPacks, colorsById, librarySearch.renderCurrent);
-      initializeSettings({
-        paperPacks,
-        owners,
-        onImageLibrarySelected: async () => {
-          await hydratePaperPackImageSources(paperPacks, { preferThumbnail: true });
-          librarySearch.renderCurrent();
-          await refreshUncatalogedPackFinder?.();
-        },
-        onImagesMigrated: () => {
-          hydratePaperPackImageSources(paperPacks, { preferThumbnail: true }).then(librarySearch.renderCurrent);
-        },
-        onPaperPacksUpdated: () => {
-          librarySearch.renderCurrent();
-        }
-      });
-      initializeCatalogBackup({
-        paperPacks,
-        owners,
-        colorsById,
-        onRestore: async () => {
-          await hydratePaperPackImageSources(paperPacks, { preferThumbnail: true });
-          librarySearch.renderCurrent();
+    }
 
-          if (colorLibrary) {
-            renderColorReference(colorLibrary, Object.values(colorsById));
+    loadColors().then((loadedColorsById) => {
+      Object.assign(colorsById, loadedColorsById);
+      const colors = Object.values(colorsById);
+      initializeAddColorWorkflow(colorsById);
+      initializeAddDspWorkflow(colorsById, paperPacks, owners);
+
+      if (paperPackLibrary) {
+        initializeSettings({
+          paperPacks,
+          owners,
+          onImageLibrarySelected: async () => {
+            await hydratePaperPackImageSources(paperPacks, { preferThumbnail: true });
+            librarySearch.renderCurrent();
+            await refreshUncatalogedPackFinder?.();
+          },
+          onImagesMigrated: () => {
+            hydratePaperPackImageSources(paperPacks, { preferThumbnail: true }).then(librarySearch.renderCurrent);
+          },
+          onPaperPacksUpdated: () => {
+            librarySearch.renderCurrent();
           }
-        }
-      });
-    }
+        });
+        initializeCatalogBackup({
+          paperPacks,
+          owners,
+          colorsById,
+          onRestore: async () => {
+            await hydratePaperPackImageSources(paperPacks, { preferThumbnail: true });
+            librarySearch.renderCurrent();
 
-    if (colorLibrary) {
-      initializeColorReferenceControls(colorLibrary, colors);
-      document.addEventListener("color:saved", () => {
-        renderColorReference(colorLibrary, Object.values(colorsById));
-      });
-    }
+            if (colorLibrary) {
+              renderColorReference(colorLibrary, Object.values(colorsById));
+            }
+          }
+        });
+      }
+
+      if (colorLibrary) {
+        initializeColorReferenceControls(colorLibrary, colors);
+        document.addEventListener("color:saved", () => {
+          renderColorReference(colorLibrary, Object.values(colorsById));
+        });
+      }
+
+      if (paperPackLibrary) {
+        librarySearch.renderCurrent();
+      }
+    }).catch((error) => {
+      console.error("Color Library initialization failed.", error);
+      if (colorLibrary) {
+        renderError(colorLibrary, `Colors could not be loaded. ${error?.message || "Unknown error."}`);
+      }
+    });
 
     return { paperPacks, colorsById, owners };
   } catch (error) {

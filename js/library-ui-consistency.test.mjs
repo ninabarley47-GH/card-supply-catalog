@@ -12,7 +12,17 @@ test('all three libraries retain matching loading-message markup until records r
   const initial = cards.slice(cards.indexOf('const renderCurrent'), cards.indexOf('const reloadCards'));
   assert.doesNotMatch(initial, /\n  renderCurrent\(\);/);
   assert.ok(cards.indexOf('await hydrateCardImageSources(savedCards, { preferThumbnail: true })') < cards.indexOf('    renderCurrent();', cards.indexOf('const reloadCards')));
-  assert.ok(sets.indexOf('await storage.hydrateStampImages(records, {}, { preferThumbnail: true })') < sets.indexOf('renderStampDieLibrary(gallery, records'));
+  const stampRefresh = sets.slice(sets.indexOf('async function refresh()'), sets.indexOf('async function openForm('));
+  assert.match(stampRefresh, /renderCurrent\(\);[\s\S]*?storage\.hydrateStampImages\(records, \{\}, \{ preferThumbnail: true \}\)\s*\.then/);
+});
+
+test('Paper search binds before secondary startup, and Cards/Stamp startup follows it asynchronously', async () => {
+  const [paper, app, cards] = await Promise.all([read('./library.js'), read('./app.js'), read('./cards.js')]);
+  assert.ok(paper.indexOf('librarySearch = initializeLibrarySearch') < paper.indexOf('loadColors().then'));
+  assert.ok(app.indexOf('await initializeLibraryShell()') < app.indexOf('void initializeOtherLibraries'));
+  const cardSearchBinding = cards.indexOf("searchInput?.addEventListener('input', renderCurrent)");
+  const cardBackgroundLoad = cards.indexOf('void (async () =>', cardSearchBinding);
+  assert.ok(cardSearchBinding >= 0 && cardBackgroundLoad > cardSearchBinding);
 });
 
 test('module grids stretch per row without fixed/global row heights; Paper retains native grid defaults', async () => {
