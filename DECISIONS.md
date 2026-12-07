@@ -105,6 +105,7 @@ Clicking a pattern pack from the Library will display a larger, detailed view of
 - Recently added available packs sort before other available packs.
 - Each affected card displays a green context bar.
 - The user clears the status permanently with the control on that bar.
+- The user can restore the status from the item's Edit form with the Recently Added checkbox.
 - Editing a pack preserves its current status.
 - The status does not expire with time, and there is no separate Recently Updated state.
 

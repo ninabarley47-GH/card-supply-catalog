@@ -443,6 +443,7 @@ function openEditDspPanel(panel, form, paperPack, colorsById, selectedImages, im
 
   fillPaperPackForm(form, paperPack, colorsById, controls.owners);
   controls.formState.tagPicker?.setSelectedTagIds(resolveItemTagIds(paperPack, controls.formState.tagCatalog, "paper", "keywords"));
+  form.elements.recentlyAdded.checked = paperPack.recentlyAdded === true;
   selectedImages.push(...getImageEntriesFromPatterns(paperPack.patterns));
   renderImagePreviews(selectedImages, imagePreviewList, imagePreviewCount);
 
@@ -462,6 +463,7 @@ function resetAddDspForm(form, selectedImages, imagePreviewList, imagePreviewCou
   selectedImages.splice(0, selectedImages.length);
   renderImagePreviews(selectedImages, imagePreviewList, imagePreviewCount);
   controls.formState.editingPaperPack = null;
+  if (form?.elements.recentlyAdded) form.elements.recentlyAdded.checked = true;
   controls.formState.autoLoadedPaperPackId = "";
   controls.formState.isLoadingLibraryImages = false;
   controls.title.textContent = "Add Paper";
@@ -530,7 +532,7 @@ export function buildPaperPackFromForm(formData, colorsById, selectedImages = []
       patternCount,
       availability: formData.get("availability") || "available",
       refillAvailable: parseOptionalBoolean(formData.get("refillAvailable")),
-      recentlyAdded: editingPaperPack?.recentlyAdded === true,
+      recentlyAdded: formData.get("recentlyAdded") === "on",
       favorite: editingPaperPack?.favorite === true,
       ...(brand === undefined ? {} : { brand }),
       ...(purchasedFrom === undefined ? {} : { purchasedFrom }),

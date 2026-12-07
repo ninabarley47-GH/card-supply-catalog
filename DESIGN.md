@@ -186,7 +186,7 @@ Whenever possible, images should be large enough for users to recognize patterns
 
 # Delight
 The app should have moments to delight the user. 
-For example: when a new paper pack is added, it moves to the top of the available library and receives a green Recently Added context bar. That status remains until the user clears it from the card.
+For example: when a new paper pack is added, it moves to the top of the available library and receives a green Recently Added context bar. That status remains until the user clears it from the card; users can restore it from the item's Edit form.
 
 When in doubt, remove something instead of adding something.
 

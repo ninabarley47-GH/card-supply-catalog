@@ -580,6 +580,11 @@ export function createAddCardView({ owners = [], tagCatalog, loadStampDieSets = 
   const favorite = document.createElement('input');
   favorite.type = 'checkbox';
   favorite.name = 'favorite';
+  const recentlyAdded = document.createElement('input');
+  recentlyAdded.type = 'checkbox';
+  recentlyAdded.name = 'recentlyAdded';
+  recentlyAdded.defaultChecked = true;
+  const recentField = createFavoriteField(recentlyAdded, 'Recently Added');
   dimensions.append(
     createAddCardField('Width (inches)', width),
     createAddCardField('Height (inches)', height)
@@ -590,7 +595,8 @@ export function createAddCardView({ owners = [], tagCatalog, loadStampDieSets = 
     createAddCardField('Status', status),
     createAddCardField('Card Size', sizePreset),
     dimensions,
-    createFavoriteField(favorite)
+    createFavoriteField(favorite),
+    recentField
   );
   const tagPicker = createTagPicker({
     label: 'Tags',
@@ -648,6 +654,7 @@ export function createAddCardView({ owners = [], tagCatalog, loadStampDieSets = 
     width,
     height,
     favorite,
+    recentlyAdded,
     // Unresolved legacy names are reviewed through the existing Set lookup.
     stampSets: [],
     tagCatalog,
@@ -795,6 +802,7 @@ export function openEditCardView(addCardView, card) {
   addCardView.width.value = card.size.width;
   addCardView.height.value = card.size.height;
   addCardView.favorite.checked = card.favorite;
+  addCardView.recentlyAdded.checked = card.recentlyAdded === true;
   addCardView.stampSets = [...(card.stampSets || [])];
   addCardView.tagPicker.setSelectedTagIds(resolveItemTagIds(card, addCardView.tagCatalog, 'card', 'tags'));
   addCardView.paperPackIds = [...(card.paperPackIds || [])];
@@ -835,11 +843,11 @@ function createAddCardField(labelText, control, secondaryControl = null) {
   return label;
 }
 
-function createFavoriteField(control) {
+function createFavoriteField(control, labelText = 'Favorite') {
   const label = document.createElement('label');
   label.className = 'card-add-favorite-field';
   const text = document.createElement('span');
-  text.textContent = 'Favorite';
+  text.textContent = labelText;
   label.append(control, text);
   return label;
 }
@@ -1122,6 +1130,7 @@ function resetAddCardForm(addCardView) {
   renderStampDiePicker(addCardView);
   clearSelectedCardImage(addCardView.selectedImage);
   addCardView.form.reset();
+  addCardView.recentlyAdded.checked = true;
   addCardView.dateCreated.value = getLocalDateValue();
   addCardView.notes.value = '';
   addCardView.status.value = 'available';
@@ -1159,7 +1168,12 @@ export function createCardRecord(addCardView) {
   const selectedTags = addCardView.tagPicker.getSelectedTags();
 
   return {
-    ...(existingCard || { recentlyAdded: true }),
+    ...(existingCard || {}),
+    ...(addCardView.recentlyAdded
+      ? { recentlyAdded: addCardView.recentlyAdded.checked }
+      : existingCard
+        ? (Object.hasOwn(existingCard, 'recentlyAdded') ? { recentlyAdded: existingCard.recentlyAdded } : {})
+        : { recentlyAdded: true }),
     id: existingCard?.id || createCardId(timestamp),
     status: addCardView.status.value === 'sent' ? 'sent' : 'available',
     dateCreated: addCardView.dateCreated.value,

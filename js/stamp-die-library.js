@@ -378,6 +378,7 @@ export async function initializeStampDieLibrary(services = {}) {
     view.previews.replaceChildren();
     view.imageMessage.textContent = '';
     view.form.reset();
+    view.recentlyAdded.checked = true;
     view.name.setCustomValidity('');
     view.releaseYear.value = String(new Date().getFullYear());
     view.releaseYear.required = true;
@@ -454,6 +455,7 @@ export async function initializeStampDieLibrary(services = {}) {
         view.purchasedFrom.value = record.purchasedFrom || '';
         view.releaseYear.required = record.releaseYear !== undefined;
         view.favorite.checked = record.favorite;
+        view.recentlyAdded.checked = record.recentlyAdded === true;
         picker.setSelectedTagIds(record.tagIds);
         renderFormToolTypes(record.tagIds, catalog);
         draftImages = record.imageRefs.map((reference) => ({
@@ -738,7 +740,7 @@ export async function initializeStampDieLibrary(services = {}) {
         releaseYear: editingRecord && editingRecord.releaseYear === undefined && !view.releaseYear.value
           ? undefined : Number(view.releaseYear.value),
         favorite: view.favorite.checked,
-        recentlyAdded: editingRecord ? editingRecord.recentlyAdded : true,
+        recentlyAdded: view.recentlyAdded.checked ? true : editingRecord?.recentlyAdded,
         brand: view.brand.value || (editingRecord?.brand === undefined && editingRecord ? undefined : ''),
         purchasedFrom: view.purchasedFrom.value || (editingRecord?.purchasedFrom === undefined && editingRecord ? undefined : ''),
         tagIds: reconciled.record.tagIds
@@ -862,6 +864,14 @@ function createSetFormView() {
   const favoriteLabel = document.createElement('label');
   favoriteLabel.className = 'card-add-favorite-field';
   favoriteLabel.append(favorite, document.createTextNode('Favorite'));
+  const recentlyAdded = document.createElement('input');
+  recentlyAdded.name = 'recentlyAdded';
+  recentlyAdded.type = 'checkbox';
+  recentlyAdded.checked = true;
+  recentlyAdded.defaultChecked = true;
+  const recentlyAddedLabel = document.createElement('label');
+  recentlyAddedLabel.className = 'card-add-favorite-field';
+  recentlyAddedLabel.append(recentlyAdded, document.createTextNode('Recently Added'));
   const imageControls = document.createElement('section');
   imageControls.className = 'stamp-set-image-controls';
   const imageHeading = document.createElement('h4');
@@ -900,7 +910,7 @@ function createSetFormView() {
   const message = document.createElement('p');
   message.className = 'form-message';
   message.setAttribute('role', 'status');
-  fields.append(createField('Set Name', name), createField('Owner', owner, newOwner), createField('Brand', brand), createField('Purchased From', purchasedFrom), createField('Release Year', releaseYear), favoriteLabel, imageControls, toolTypes, tags, cardPicker.section, message);
+  fields.append(createField('Set Name', name), createField('Owner', owner, newOwner), createField('Brand', brand), createField('Purchased From', purchasedFrom), createField('Release Year', releaseYear), favoriteLabel, recentlyAddedLabel, imageControls, toolTypes, tags, cardPicker.section, message);
   const actions = document.createElement('div');
   actions.className = 'card-add-actions';
   const cancel = document.createElement('button');
@@ -914,7 +924,7 @@ function createSetFormView() {
   actions.append(cancel, save);
   form.append(fields, actions);
   dialog.append(header, form);
-  return { dialog, title, close, form, fields, name, owner, newOwner, brand, purchasedFrom, releaseYear, favorite, tags, toolTypes, cardPicker, message, cancel, save, chooseImages, imageInput, chooseLibrary, folderMessage, imageMessage, previews };
+  return { dialog, title, close, form, fields, name, owner, newOwner, brand, purchasedFrom, releaseYear, favorite, recentlyAdded, tags, toolTypes, cardPicker, message, cancel, save, chooseImages, imageInput, chooseLibrary, folderMessage, imageMessage, previews };
 }
 
 function createSetTagDetailSection(label, tagIds, catalog, emptyText) {
