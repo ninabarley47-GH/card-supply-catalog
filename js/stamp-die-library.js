@@ -6,6 +6,7 @@ import { detailNavigation } from './detail-navigation.js';
 import { filterStampDieSets, getStampDieSetSearchText, initializeStampDieFilters } from './stamp-die-filter.js';
 import { createKeyedElementRenderer } from './keyed-library-render.js';
 import { createGlobalTagFilterIndex } from './global-tag-filter.js';
+import { beginSearchTiming, endSearchTiming, reportSearchStartup } from './search-performance.js';
 import { initializeOwnerPicker, resolveOwnerPicker, setOwnerPickerValue, refreshOwnerOptions, notifyOwnerRegistryUpdated } from './owner-picker.js';
 import { isActiveOwner } from './owners.js';
 import { loadDefaultOwnerId } from './settings.js';
@@ -52,6 +53,7 @@ function createSetId() {
 }
 
 export async function initializeStampDieLibrary(services = {}) {
+  const initializationStartedAt = beginSearchTiming();
   const storage = { loadGlobalTagCatalog, loadSavedStampDieSets, saveStampDieSet, deleteStampDieSet,
     chooseStampImages, selectStampImageFiles, loadStampImageDirectory, loadStampImagesForSetName, loadStampImagesByRelativePaths,
     prepareStampImagesForSave, hydrateStampImages, scanUncatalogedStampItems, loadDefaultOwnerId, loadCatalogSetting, saveCatalogSetting, ...services };
@@ -284,7 +286,9 @@ export async function initializeStampDieLibrary(services = {}) {
 
   function renderCurrent() {
     if (!libraryCatalog) return;
-    const visible = filterStampDieSets(displayedRecords, filters.read(), libraryCatalog, owners, {
+    const renderStartedAt = beginSearchTiming();
+    const filterState = filters.read();
+    const visible = filterStampDieSets(displayedRecords, filterState, libraryCatalog, owners, {
       ownerNamesById,
       tagFilterIndex,
       searchTextById
@@ -293,6 +297,11 @@ export async function initializeStampDieLibrary(services = {}) {
     setFavoriteButtonsDisabled(savingFavorite || deleting);
     status.dataset.tone = '';
     status.textContent = `Showing ${visible.length} of ${displayedRecords.length} sets`;
+    endSearchTiming('Stamp Sets filter and render', renderStartedAt, {
+      queryLength: String(filterState.query || '').length,
+      results: visible.length,
+      total: displayedRecords.length
+    });
   }
 
   gallery.addEventListener('click', async (event) => {
@@ -383,9 +392,11 @@ export async function initializeStampDieLibrary(services = {}) {
 
   async function refresh() {
     try {
+      const recordLoadStartedAt = beginSearchTiming();
       const [records, nextCatalog] = await Promise.all([
         storage.loadSavedStampDieSets(), storage.loadGlobalTagCatalog()
       ]);
+      endSearchTiming('Stamp Set records and tags loaded', recordLoadStartedAt, { records: records.length });
       clearStampImageSources(displayedRecords);
       displayedRecords = records;
       if (!view.dialog.open) catalog = nextCatalog;
@@ -395,8 +406,10 @@ export async function initializeStampDieLibrary(services = {}) {
       refreshSearchIndex();
       renderCurrent();
       if (selectedSetId) renderDetail(records, nextCatalog);
+      const imageHydrationStartedAt = beginSearchTiming();
       storage.hydrateStampImages(records, {}, { preferThumbnail: true })
         .then(() => {
+          endSearchTiming('Stamp Set image hydration', imageHydrationStartedAt, { records: records.length });
           if (displayedRecords === records) {
             renderCurrent();
             if (selectedSetId) renderDetail(records, nextCatalog);
@@ -791,6 +804,8 @@ export async function initializeStampDieLibrary(services = {}) {
     if (selectedSetId) renderDetail(displayedRecords, libraryCatalog);
   });
   await refresh();
+  endSearchTiming('Stamp Set filters ready', initializationStartedAt, { records: displayedRecords.length });
+  reportSearchStartup('Stamp Set filters ready', { records: displayedRecords.length });
 }
 
 function createSetFormView() {

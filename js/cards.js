@@ -32,6 +32,7 @@ import {
 import { createTagPicker, resolveItemTagIds } from './tag-picker.js';
 import { attachUncatalogedLibraryFinder, isCardImagePathCataloged } from './uncataloged-library.js';
 import { createKeyedElementRenderer } from './keyed-library-render.js';
+import { beginSearchTiming, endSearchTiming, reportSearchStartup } from './search-performance.js';
 
 const CARD_SIZE_PRESETS = {
   'a2-portrait': { label: 'A2 Portrait — 4.25 × 5.5 inches', width: 4.25, height: 5.5 },
@@ -45,6 +46,7 @@ const ADD_CARD_LAST_OWNER_SETTING_ID = 'addCardLastOwnerId';
 const cardTileRenderers = new WeakMap();
 
 export async function initializeCardLibrary({ paperPacks = [], owners = [] } = {}) {
+  const initializationStartedAt = beginSearchTiming();
   const gallery = document.querySelector('[data-card-library]');
   const toolbar = gallery?.closest('#cards')?.querySelector('.library-toolbar');
   const addCardButtons = [...document.querySelectorAll('[data-add-card-open]')];
@@ -56,7 +58,9 @@ export async function initializeCardLibrary({ paperPacks = [], owners = [] } = {
   }
 
   const detailView = createCardDetailView();
+  const tagCatalogLoadStartedAt = beginSearchTiming();
   let tagCatalog = await loadGlobalTagCatalog();
+  endSearchTiming('Card tag catalog loaded', tagCatalogLoadStartedAt);
   const addCardView = createAddCardView({ owners, tagCatalog });
   const cards = [];
   let cardsReady = false;
@@ -106,13 +110,16 @@ export async function initializeCardLibrary({ paperPacks = [], owners = [] } = {
   });
 
   refreshOwnerFilter(ownerFilter, owners);
+  const defaultOwnerLoadStartedAt = beginSearchTiming();
   const defaultOwnerId = await loadDefaultOwnerId().catch(() => '');
+  endSearchTiming('Card default owner loaded', defaultOwnerLoadStartedAt);
   if (ownerFilter && owners.some((owner) => isActiveOwner(owner) && owner.id === defaultOwnerId)) {
     ownerFilter.value = defaultOwnerId;
   }
 
   const renderCurrent = () => {
     if (!cardsReady) return;
+    const renderStartedAt = beginSearchTiming();
 
     const selectedTags = readGlobalTagFilter(tagFilter);
     const favoritesOnly = favoritesButton?.getAttribute('aria-pressed') === 'true';
@@ -146,6 +153,11 @@ export async function initializeCardLibrary({ paperPacks = [], owners = [] } = {
     if (clearTagsButton) {
       clearTagsButton.hidden = !hasGlobalTagFilterSelection(selectedTags);
     }
+    endSearchTiming('Cards filter and render', renderStartedAt, {
+      queryLength: String(searchInput?.value || '').length,
+      results: visibleCards.length,
+      total: cards.length
+    });
   };
 
   const stampNames = createCardStampNameLookup(renderCurrent);
@@ -155,8 +167,12 @@ export async function initializeCardLibrary({ paperPacks = [], owners = [] } = {
   loadAvailablePaperPacks(addCardView, paperPacks);
 
   const reloadCards = async () => {
+    const recordLoadStartedAt = beginSearchTiming();
     const savedCards = await loadSavedCards();
+    endSearchTiming('Card records loaded', recordLoadStartedAt, { records: savedCards.length });
+    const imageHydrationStartedAt = beginSearchTiming();
     await hydrateCardImageSources(savedCards, { preferThumbnail: true });
+    endSearchTiming('Card image hydration', imageHydrationStartedAt, { records: savedCards.length });
     sortCards(savedCards);
     const previousCards = [...cards];
     cards.splice(0, cards.length, ...savedCards);
@@ -483,6 +499,8 @@ export async function initializeCardLibrary({ paperPacks = [], owners = [] } = {
     }
   });
 
+  endSearchTiming('Card filter handlers ready', initializationStartedAt);
+  reportSearchStartup('Card filter handlers ready', { records: cards.length });
   void (async () => {
     try {
       await stampNames.refresh(false);

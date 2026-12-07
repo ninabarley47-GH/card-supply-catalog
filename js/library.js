@@ -18,6 +18,7 @@ import { getCardLibraryImageSource } from "./card-images.js";
 import { refreshOwnerFilter } from "./owner-picker.js";
 import { normalizeFilterText } from "./search.js";
 import { createKeyedElementRenderer } from "./keyed-library-render.js";
+import { beginSearchTiming, endSearchTiming, reportSearchStartup } from "./search-performance.js";
 import { getProductNameKey } from "./tag-utils.js";
 import { resolveItemTagIds } from "./tag-picker.js";
 import {
@@ -134,6 +135,7 @@ const PATTERN_CLASS_SEQUENCE = Object.values(PATTERN_CLASS_MAP);
 const paperPackTileRenderer = createKeyedElementRenderer();
 
 export async function initializeLibraryShell() {
+  const shellStartedAt = beginSearchTiming();
   initializeScreenNavigation();
 
   const paperPackLibrary = document.querySelector("[data-paper-pack-library]");
@@ -144,7 +146,9 @@ export async function initializeLibraryShell() {
   }
 
   try {
+    const catalogLoadStartedAt = beginSearchTiming();
     const [ownership, tagCatalog] = await Promise.all([loadPaperPacks(), loadGlobalTagCatalog()]);
+    endSearchTiming("Paper records and tags loaded", catalogLoadStartedAt, { records: ownership.paperPacks.length });
     const colorsById = {};
     const { paperPacks, owners } = ownership;
     ensureCanonicalPaperTagIds(paperPacks, tagCatalog);
@@ -155,8 +159,14 @@ export async function initializeLibraryShell() {
       renderPaperPackLibrary(paperPackLibrary, paperPacks, colorsById);
       librarySearch = initializeLibrarySearch(paperPackLibrary, paperPacks, colorsById, owners, tagCatalog);
       refreshUncatalogedPackFinder = initializeUncatalogedPackFinder(paperPacks);
+      endSearchTiming("Paper search ready", shellStartedAt, { records: paperPacks.length });
+      reportSearchStartup("Paper search ready", { records: paperPacks.length });
+      const imageHydrationStartedAt = beginSearchTiming();
       hydratePaperPackImageSources(paperPacks, { preferThumbnail: true })
-        .then(librarySearch.renderCurrent)
+        .then(() => {
+          endSearchTiming("Paper image hydration", imageHydrationStartedAt, { records: paperPacks.length });
+          librarySearch.renderCurrent();
+        })
         .catch((error) => console.warn("Paper metadata loaded, but Paper images could not be hydrated.", error));
       initializePatternExpansionControls(librarySearch.renderCurrent);
       initializeDetailPanel(paperPackLibrary, paperPacks, colorsById, librarySearch.renderCurrent);
@@ -166,8 +176,10 @@ export async function initializeLibraryShell() {
       });
     }
 
+    const colorLoadStartedAt = beginSearchTiming();
     loadColors().then((loadedColorsById) => {
       Object.assign(colorsById, loadedColorsById);
+      endSearchTiming("Paper colors loaded", colorLoadStartedAt, { colors: Object.keys(colorsById).length });
       const colors = Object.values(colorsById);
       librarySearch?.refreshSearchIndex();
       librarySearch?.refreshFilterOptions();
@@ -223,6 +235,7 @@ export async function initializeLibraryShell() {
         librarySearch.renderCurrent();
       }
     }).catch((error) => {
+      endSearchTiming("Paper colors failed", colorLoadStartedAt);
       console.error("Color Library initialization failed.", error);
       if (colorLibrary) {
         renderError(colorLibrary, `Colors could not be loaded. ${error?.message || "Unknown error."}`);
@@ -296,7 +309,12 @@ function initializeUncatalogedPackFinder(paperPacks) {
   }
 
   const refreshAvailability = async () => {
+    const availabilityStartedAt = beginSearchTiming();
     const availability = await getUncatalogedPackDiscoveryAvailability(window);
+    endSearchTiming("Paper image-folder availability", availabilityStartedAt, {
+      available: availability.available,
+      reason: availability.reason
+    });
     const presentation = getUncatalogedPackControlPresentation(availability);
     findButton.hidden = presentation.hidden;
     findButton.disabled = presentation.disabled;
@@ -634,6 +652,7 @@ function initializeLibrarySearch(paperPackLibrary, paperPacks, colorsById, owner
   refreshSearchIndex();
 
   function renderCurrent({ refreshColorOptions = false } = {}) {
+    const renderStartedAt = beginSearchTiming();
     const filterState = getLibraryFilterState(
       input,
       tagFilter,
@@ -678,6 +697,11 @@ function initializeLibrarySearch(paperPackLibrary, paperPacks, colorsById, owner
     }
 
     updatePaperQuickFilterStates({ favoritesButton, ownerFilter, holidayFilter });
+    endSearchTiming("Paper filter and render", renderStartedAt, {
+      queryLength: String(filterState.query || "").length,
+      results: filteredPaperPacks.length,
+      total: paperPacks.length
+    });
   }
 
   if (!form || !input) {
