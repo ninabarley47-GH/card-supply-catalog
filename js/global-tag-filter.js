@@ -12,6 +12,18 @@ export function createGlobalTagFilterModel(catalog) {
   return { tags, categories };
 }
 
+export function createGlobalTagFilterIndex(catalog) {
+  const model = createGlobalTagFilterModel(catalog);
+  return {
+    tagIds: new Set(model.tags.map((tag) => tag.id)),
+    namesById: new Map(model.tags.map((tag) => [tag.id, tag.name])),
+    categoriesById: new Map(model.categories.map((category) => [
+      category.id,
+      new Set(category.tags.map((tag) => tag.id))
+    ]))
+  };
+}
+
 // Presentation is usage-based; matching still uses the complete canonical catalog.
 export function getRelevantTagFilterOptions(items, catalog) {
   const usedIds = new Set(items.flatMap((item) => item.tagIds || []));
@@ -26,28 +38,25 @@ export function getRelevantTagFilterOptions(items, catalog) {
 
 const renderedFilterModels = new WeakMap();
 
-export function matchesGlobalTagFilters(itemTagIds = [], filters = {}, catalog) {
-  assertCatalog(catalog);
+export function matchesGlobalTagFilters(itemTagIds = [], filters = {}, catalog, index) {
+  const filterIndex = index || createGlobalTagFilterIndex(catalog);
   const assigned = new Set(itemTagIds || []);
   const individualTagIds = [...new Set(filters.individualTagIds || [])];
-  const globalTagIds = new Set(catalog.tags.map((tag) => tag.id));
-  if (individualTagIds.some((tagId) => !globalTagIds.has(tagId))) return false;
+  if (individualTagIds.some((tagId) => !filterIndex.tagIds.has(tagId))) return false;
   if (!individualTagIds.every((tagId) => assigned.has(tagId))) return false;
 
-  const categoriesById = new Map(createGlobalTagFilterModel(catalog).categories.map((category) => [category.id, category]));
   return (filters.categories || []).every((selection) => {
-    const category = categoriesById.get(selection.categoryId);
-    if (!category) return false;
-    const memberIds = new Set(category.tags.map((tag) => tag.id));
+    const memberIds = filterIndex.categoriesById.get(selection.categoryId);
+    if (!memberIds) return false;
     const requestedIds = [...new Set(selection.memberTagIds || [])];
     const eligibleIds = requestedIds.length ? requestedIds.filter((tagId) => memberIds.has(tagId)) : [...memberIds];
     return eligibleIds.some((tagId) => assigned.has(tagId));
   });
 }
 
-export function getGlobalTagSearchNames(itemTagIds = [], catalog) {
-  assertCatalog(catalog);
-  const namesById = new Map(catalog.tags.map((tag) => [tag.id, tag.name]));
+export function getGlobalTagSearchNames(itemTagIds = [], catalog, index) {
+  if (!index) assertCatalog(catalog);
+  const namesById = index?.namesById || new Map(catalog.tags.map((tag) => [tag.id, tag.name]));
   return [...new Set(itemTagIds || [])].map((tagId) => namesById.get(tagId)).filter(Boolean);
 }
 
@@ -60,14 +69,14 @@ export function resolveHolidayFilterIdentity(catalog) {
     : { tagId: '', categoryId: holidayCategory?.id || '' };
 }
 
-export function matchesHolidayFilter(itemTagIds = [], mode = '', identity = {}, catalog) {
+export function matchesHolidayFilter(itemTagIds = [], mode = '', identity = {}, catalog, index) {
   if (!mode) return true;
   const constraints = {
     individualTagIds: identity.tagId ? [identity.tagId] : [],
     categories: identity.categoryId ? [{ categoryId: identity.categoryId, memberTagIds: [] }] : []
   };
   const hasIdentity = constraints.individualTagIds.length || constraints.categories.length;
-  const hasHoliday = Boolean(hasIdentity) && matchesGlobalTagFilters(itemTagIds, constraints, catalog);
+  const hasHoliday = Boolean(hasIdentity) && matchesGlobalTagFilters(itemTagIds, constraints, catalog, index);
   return mode === 'exclude' ? !hasHoliday : hasHoliday;
 }
 

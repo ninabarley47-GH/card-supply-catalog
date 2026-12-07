@@ -3,7 +3,9 @@ import { createPatternViewer, openPatternPreview, closePatternPreview, createCar
 import { createPaperPackPicker } from './cards.js';
 import { getCardLibraryImageSource } from './card-images.js';
 import { detailNavigation } from './detail-navigation.js';
-import { filterStampDieSets, initializeStampDieFilters } from './stamp-die-filter.js';
+import { filterStampDieSets, getStampDieSetSearchText, initializeStampDieFilters } from './stamp-die-filter.js';
+import { createKeyedElementRenderer } from './keyed-library-render.js';
+import { createGlobalTagFilterIndex } from './global-tag-filter.js';
 import { initializeOwnerPicker, resolveOwnerPicker, setOwnerPickerValue, refreshOwnerOptions, notifyOwnerRegistryUpdated } from './owner-picker.js';
 import { isActiveOwner } from './owners.js';
 import { loadDefaultOwnerId } from './settings.js';
@@ -23,6 +25,7 @@ import { attachUncatalogedLibraryFinder, findUncatalogedStampItems, normalizeUnc
 import { getStampDieTagType, partitionStampDieTagIds } from './stamp-die-tags.js';
 
 const LAST_OWNER_SETTING = 'addStampDieLastOwnerId';
+const stampSetTileRenderers = new WeakMap();
 
 export function createStampDieSetRecord(values, catalog) {
   return normalizeStampDieSet({
@@ -210,6 +213,19 @@ export async function initializeStampDieLibrary(services = {}) {
   let imageDirectory = null;
   let displayedRecords = [];
   let libraryCatalog;
+  let searchTextById = new Map();
+  let tagFilterIndex;
+  let ownerNamesById = new Map();
+
+  function refreshSearchIndex() {
+    if (!libraryCatalog) return;
+    tagFilterIndex = createGlobalTagFilterIndex(libraryCatalog);
+    ownerNamesById = new Map(owners.map((owner) => [owner.id, owner.name]));
+    searchTextById = new Map(displayedRecords.map((record) => [
+      record.id,
+      getStampDieSetSearchText(record, libraryCatalog, ownerNamesById, tagFilterIndex)
+    ]));
+  }
   detailNavigation.register('stamp', {
     library: 'stamps-dies',
     exists: (id) => displayedRecords.some((record) => record.id === id),
@@ -268,8 +284,11 @@ export async function initializeStampDieLibrary(services = {}) {
 
   function renderCurrent() {
     if (!libraryCatalog) return;
-    filters.refreshCatalog(libraryCatalog, displayedRecords);
-    const visible = filterStampDieSets(displayedRecords, filters.read(), libraryCatalog, owners);
+    const visible = filterStampDieSets(displayedRecords, filters.read(), libraryCatalog, owners, {
+      ownerNamesById,
+      tagFilterIndex,
+      searchTextById
+    });
     renderStampDieLibrary(gallery, visible, libraryCatalog, (id) => openForm(id), openDetail, owners, displayedRecords.length, toggleFavorite, cards, sortControl?.value || 'recently-added');
     setFavoriteButtonsDisabled(savingFavorite || deleting);
     status.dataset.tone = '';
@@ -372,6 +391,8 @@ export async function initializeStampDieLibrary(services = {}) {
       if (!view.dialog.open) catalog = nextCatalog;
       libraryCatalog = nextCatalog;
       filters.refreshYears(records);
+      filters.refreshCatalog(libraryCatalog, displayedRecords);
+      refreshSearchIndex();
       renderCurrent();
       if (selectedSetId) renderDetail(records, nextCatalog);
       storage.hydrateStampImages(records, {}, { preferThumbnail: true })
@@ -765,6 +786,7 @@ export async function initializeStampDieLibrary(services = {}) {
   document.addEventListener('catalog:global-tags-updated', (event) => { if (event.detail?.source !== 'stamp-die-save') return refresh(); });
   document.addEventListener('catalog:owners-updated', () => {
     filters.refreshOwners();
+    refreshSearchIndex();
     renderCurrent();
     if (selectedSetId) renderDetail(displayedRecords, libraryCatalog);
   });
@@ -912,7 +934,13 @@ function createField(text, ...inputs) {
 }
 
 export function renderStampDieLibrary(gallery, records, catalog, onEdit, onDetail, owners = [], totalCount = records.length, onFavorite, cards = [], sortOrder = 'recently-added') {
-  const tiles = sortPaperPacks(records, sortOrder).map((record) => {
+  const sortedRecords = sortPaperPacks(records, sortOrder);
+  let renderTiles = stampSetTileRenderers.get(gallery);
+  if (!renderTiles) {
+    renderTiles = createKeyedElementRenderer();
+    stampSetTileRenderers.set(gallery, renderTiles);
+  }
+  const createTile = (record) => {
     const tile = document.createElement('article');
     tile.className = 'stamp-set-tile';
     tile.dataset.setId = record.id;
@@ -984,6 +1012,19 @@ export function renderStampDieLibrary(gallery, records, catalog, onEdit, onDetai
       tile.append(edit);
     }
     return tile;
+  };
+  const tiles = renderTiles(sortedRecords, {
+    keyOf: (record) => record.id,
+    identityOf: (record) => [
+      record,
+      getSetOwnerName(record, owners),
+      ...(record.tagIds || []).flatMap((id) => {
+        const tag = catalog.tags.find((entry) => entry.id === id);
+        return [tag?.name || '', getStampDieTagType(tag)];
+      }),
+      ...(record.imageRefs || []).map(getStampLibraryImageSource)
+    ],
+    create: createTile
   });
   if (!tiles.length) {
     const empty = document.createElement('p');

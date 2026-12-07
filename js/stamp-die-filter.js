@@ -8,20 +8,27 @@ import { getStampDieToolTypeTags } from './stamp-die-tags.js';
 
 const renderedToolTypeOptions = new WeakMap();
 
-export function filterStampDieSets(records, filters, catalog, owners = []) {
+export function filterStampDieSets(records, filters, catalog, owners = [], searchContext = {}) {
   const query = normalizeFilterText(filters.query);
-  const ownerNames = new Map(owners.map((owner) => [owner.id, owner.name]));
+  const ownerNames = searchContext.ownerNamesById || new Map(owners.map((owner) => [owner.id, owner.name]));
   return records.filter((record) => {
     if (filters.ownerId && record.ownerId !== filters.ownerId) return false;
     if (filters.favoritesOnly && !record.favorite) return false;
     if (filters.releaseYear && String(record.releaseYear) !== String(filters.releaseYear)) return false;
-    if (!matchesGlobalTagFilters(record.tagIds, { individualTagIds: filters.selectedToolTypeTagIds || [], categories: [] }, catalog)) return false;
-    if (!matchesGlobalTagFilters(record.tagIds, filters.selectedTags, catalog)) return false;
+    if (!matchesGlobalTagFilters(record.tagIds, { individualTagIds: filters.selectedToolTypeTagIds || [], categories: [] }, catalog, searchContext.tagFilterIndex)) return false;
+    if (!matchesGlobalTagFilters(record.tagIds, filters.selectedTags, catalog, searchContext.tagFilterIndex)) return false;
     if (!query) return true;
-    const text = [record.name, record.releaseYear, ownerNames.get(record.ownerId), record.brand, record.purchasedFrom,
-      ...getGlobalTagSearchNames(record.tagIds, catalog)].join(' ');
-    return normalizeFilterText(text).includes(query);
+    const text = searchContext.searchTextById?.get(record.id) ??
+      getStampDieSetSearchText(record, catalog, ownerNames, searchContext.tagFilterIndex);
+    return text.includes(query);
   });
+}
+
+export function getStampDieSetSearchText(record, catalog, ownerNamesById, tagFilterIndex) {
+  return normalizeFilterText([
+    record.name, record.releaseYear, ownerNamesById.get(record.ownerId), record.brand, record.purchasedFrom,
+    ...getGlobalTagSearchNames(record.tagIds, catalog, tagFilterIndex)
+  ].join(' '));
 }
 
 // Controls only read in-memory state; record/image loading belongs to the Library.

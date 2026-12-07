@@ -24,6 +24,7 @@ const APP_SHELL = [
   "./js/global-tag-catalog.js",
   "./js/global-tag-management.js",
   "./js/global-tag-persistence.js",
+  "./js/keyed-library-render.js",
   "./js/images.js",
   "./js/import-mode.js",
   "./js/library.js",

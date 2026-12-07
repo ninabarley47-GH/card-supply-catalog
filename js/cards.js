@@ -8,6 +8,7 @@ import { refreshOwnerFilter, initializeOwnerPicker, notifyOwnerRegistryUpdated, 
 import { isActiveOwner } from './owners.js';
 import {
   clearGlobalTagFilter,
+  createGlobalTagFilterIndex,
   getGlobalTagSearchNames,
   matchesGlobalTagFilters,
   matchesHolidayFilter,
@@ -30,6 +31,7 @@ import {
 } from './card-images.js';
 import { createTagPicker, resolveItemTagIds } from './tag-picker.js';
 import { attachUncatalogedLibraryFinder, isCardImagePathCataloged } from './uncataloged-library.js';
+import { createKeyedElementRenderer } from './keyed-library-render.js';
 
 const CARD_SIZE_PRESETS = {
   'a2-portrait': { label: 'A2 Portrait — 4.25 × 5.5 inches', width: 4.25, height: 5.5 },
@@ -40,6 +42,7 @@ const CARD_SIZE_PRESETS = {
   custom: { label: 'Custom', width: '', height: '' }
 };
 const ADD_CARD_LAST_OWNER_SETTING_ID = 'addCardLastOwnerId';
+const cardTileRenderers = new WeakMap();
 
 export async function initializeCardLibrary({ paperPacks = [], owners = [] } = {}) {
   const gallery = document.querySelector('[data-card-library]');
@@ -73,6 +76,22 @@ export async function initializeCardLibrary({ paperPacks = [], owners = [] } = {
   const clearTagsButton = document.querySelector('[data-card-library-clear-tags]');
   const toggleTagsButton = document.querySelector('[data-card-library-toggle-tags]');
   const paperPackNamesById = new Map(paperPacks.map((paperPack) => [paperPack.id, paperPack.name]));
+  let tagFilterIndex = createGlobalTagFilterIndex(tagCatalog);
+  let holidayIdentity = resolveHolidayFilterIdentity(tagCatalog);
+  let searchTextById = new Map();
+
+  function refreshSearchIndex() {
+    tagFilterIndex = createGlobalTagFilterIndex(tagCatalog);
+    holidayIdentity = resolveHolidayFilterIdentity(tagCatalog);
+    searchTextById = new Map(cards.map((card) => [
+      card.id,
+      getCardSearchValues(card, { paperPackNamesById, tagCatalog, tagFilterIndex })
+    ]));
+  }
+
+  function refreshFilterOptions() {
+    renderGlobalTagFilter(tagFilter, tagCatalog, { inputPrefix: 'card-library', optionsDataAttribute: 'cardTagFilterOptions', items: cards });
+  }
   let activeTile = null;
   detailNavigation.register('card', {
     library: 'cards',
@@ -95,7 +114,6 @@ export async function initializeCardLibrary({ paperPacks = [], owners = [] } = {
   const renderCurrent = () => {
     if (!cardsReady) return;
 
-    renderGlobalTagFilter(tagFilter, tagCatalog, { inputPrefix: 'card-library', optionsDataAttribute: 'cardTagFilterOptions', items: cards });
     const selectedTags = readGlobalTagFilter(tagFilter);
     const favoritesOnly = favoritesButton?.getAttribute('aria-pressed') === 'true';
     const hasActiveFilters = Boolean(
@@ -111,7 +129,10 @@ export async function initializeCardLibrary({ paperPacks = [], owners = [] } = {
       selectedTags,
       sortOrder: sortControl?.value,
       paperPackNamesById,
-      tagCatalog
+      tagCatalog,
+      tagFilterIndex,
+      holidayIdentity,
+      searchTextById
     });
 
     renderCardLibrary(gallery, visibleCards, cards.length, paperPackNamesById, stampNames.getNames());
@@ -140,6 +161,8 @@ export async function initializeCardLibrary({ paperPacks = [], owners = [] } = {
     const previousCards = [...cards];
     cards.splice(0, cards.length, ...savedCards);
     cardsReady = true;
+    refreshSearchIndex();
+    refreshFilterOptions();
     renderCurrent();
     if (!detailView.overlay.hidden) {
       const selected = findCard(cards, detailView.overlay.dataset.selectedCardId);
@@ -427,6 +450,8 @@ export async function initializeCardLibrary({ paperPacks = [], owners = [] } = {
         cards.push(imageResult.card);
       }
       sortCards(cards);
+      refreshSearchIndex();
+      refreshFilterOptions();
       renderCurrent();
       document.dispatchEvent(new CustomEvent('catalog:card-saved'));
       if (isNewCard && card.ownerId) {
@@ -1181,13 +1206,14 @@ export function filterAndSortCards(cards, options = {}) {
     if (!matchesHolidayFilter(
       card.tagIds || [],
       options.holiday,
-      resolveHolidayFilterIdentity(options.tagCatalog),
-      options.tagCatalog
+      options.holidayIdentity || resolveHolidayFilterIdentity(options.tagCatalog),
+      options.tagCatalog,
+      options.tagFilterIndex
     )) {
       return false;
     }
 
-    if (!matchesGlobalTagFilters(card.tagIds || [], options.selectedTags, options.tagCatalog)) {
+    if (!matchesGlobalTagFilters(card.tagIds || [], options.selectedTags, options.tagCatalog, options.tagFilterIndex)) {
       return false;
     }
 
@@ -1195,17 +1221,22 @@ export function filterAndSortCards(cards, options = {}) {
       return true;
     }
 
-    const searchableValues = [
-      ...getGlobalTagSearchNames(card.tagIds || [], options.tagCatalog),
-      ...(card.stampSets || []),
-      ...(card.paperPackIds || []).map((paperPackId) => options.paperPackNamesById?.get(paperPackId)),
-      card.dateCreated
-    ];
+    const searchableValues = options.searchTextById?.get(card.id) ??
+      getCardSearchValues(card, options);
 
     return searchableValues.some((value) => String(value || '').toLocaleLowerCase().includes(query));
   });
 
   return sortCards(filteredCards, options.sortOrder);
+}
+
+function getCardSearchValues(card, options = {}) {
+  return [
+    ...getGlobalTagSearchNames(card.tagIds || [], options.tagCatalog, options.tagFilterIndex),
+    ...(card.stampSets || []),
+    ...(card.paperPackIds || []).map((paperPackId) => options.paperPackNamesById?.get(paperPackId)),
+    card.dateCreated
+  ].map((value) => String(value || '').toLocaleLowerCase());
 }
 
 function updateCardQuickFilterStates({ favoritesButton, ownerFilter, holidayFilter, statusFilter }) {
@@ -1262,6 +1293,23 @@ function compareCreatedAtDescending(firstValue, secondValue) {
 }
 
 function renderCardLibrary(gallery, cards, totalCount = cards.length, paperPackNamesById = new Map(), stampDieSetNamesById = null) {
+  let renderTiles = cardTileRenderers.get(gallery);
+  if (!renderTiles) {
+    renderTiles = createKeyedElementRenderer();
+    cardTileRenderers.set(gallery, renderTiles);
+  }
+  const tiles = renderTiles(cards, {
+    keyOf: (card) => card.id,
+    identityOf: (card) => [card, getCardLibraryImageSource(card), paperPackNamesById, stampDieSetNamesById],
+    create: (card, index) => createCardTile(card, index, paperPackNamesById, stampDieSetNamesById),
+    update: (tile, card, index) => {
+      const image = tile.querySelector('.card-library-placeholder');
+      if (!image) return;
+      image.className = `card-library-placeholder card-library-placeholder-${getCardPlaceholderNumber(index)}`;
+      applyCardMockupSize(image, card);
+    }
+  });
+
   if (cards.length === 0) {
     const empty = document.createElement('p');
     empty.className = 'card-library-empty';
@@ -1272,7 +1320,7 @@ function renderCardLibrary(gallery, cards, totalCount = cards.length, paperPackN
     return;
   }
 
-  gallery.replaceChildren(...cards.map((card, index) => createCardTile(card, index, paperPackNamesById, stampDieSetNamesById)));
+  gallery.replaceChildren(...tiles);
 }
 
 function updateCardLibraryResultCount(resultCount, visibleCount, totalCount) {

@@ -17,10 +17,12 @@ import { initializeSettings } from "./settings.js";
 import { getCardLibraryImageSource } from "./card-images.js";
 import { refreshOwnerFilter } from "./owner-picker.js";
 import { normalizeFilterText } from "./search.js";
+import { createKeyedElementRenderer } from "./keyed-library-render.js";
 import { getProductNameKey } from "./tag-utils.js";
 import { resolveItemTagIds } from "./tag-picker.js";
 import {
   clearGlobalTagFilter,
+  createGlobalTagFilterIndex,
   getGlobalTagSearchNames,
   matchesGlobalTagFilters,
   matchesHolidayFilter,
@@ -129,6 +131,7 @@ const PATTERN_CLASS_MAP = {
 };
 
 const PATTERN_CLASS_SEQUENCE = Object.values(PATTERN_CLASS_MAP);
+const paperPackTileRenderer = createKeyedElementRenderer();
 
 export async function initializeLibraryShell() {
   initializeScreenNavigation();
@@ -157,12 +160,17 @@ export async function initializeLibraryShell() {
         .catch((error) => console.warn("Paper metadata loaded, but Paper images could not be hydrated.", error));
       initializePatternExpansionControls(librarySearch.renderCurrent);
       initializeDetailPanel(paperPackLibrary, paperPacks, colorsById, librarySearch.renderCurrent);
-      initializePaperPackSaves(paperPackLibrary, paperPacks, colorsById, librarySearch.renderCurrent);
+      initializePaperPackSaves(paperPackLibrary, paperPacks, colorsById, librarySearch.renderCurrent, () => {
+        librarySearch.refreshSearchIndex();
+        librarySearch.refreshFilterOptions();
+      });
     }
 
     loadColors().then((loadedColorsById) => {
       Object.assign(colorsById, loadedColorsById);
       const colors = Object.values(colorsById);
+      librarySearch?.refreshSearchIndex();
+      librarySearch?.refreshFilterOptions();
       initializeAddColorWorkflow(colorsById);
       initializeAddDspWorkflow(colorsById, paperPacks, owners);
 
@@ -179,6 +187,8 @@ export async function initializeLibraryShell() {
             hydratePaperPackImageSources(paperPacks, { preferThumbnail: true }).then(librarySearch.renderCurrent);
           },
           onPaperPacksUpdated: () => {
+            librarySearch.refreshSearchIndex();
+            librarySearch.refreshFilterOptions();
             librarySearch.renderCurrent();
           }
         });
@@ -188,6 +198,8 @@ export async function initializeLibraryShell() {
           colorsById,
           onRestore: async () => {
             await hydratePaperPackImageSources(paperPacks, { preferThumbnail: true });
+            librarySearch.refreshSearchIndex();
+            librarySearch.refreshFilterOptions();
             librarySearch.renderCurrent();
 
             if (colorLibrary) {
@@ -200,6 +212,9 @@ export async function initializeLibraryShell() {
       if (colorLibrary) {
         initializeColorReferenceControls(colorLibrary, colors);
         document.addEventListener("color:saved", () => {
+          librarySearch?.refreshSearchIndex();
+          librarySearch?.refreshFilterOptions();
+          librarySearch?.renderCurrent();
           renderColorReference(colorLibrary, Object.values(colorsById));
         });
       }
@@ -594,9 +609,31 @@ function initializeLibrarySearch(paperPackLibrary, paperPacks, colorsById, owner
   const tagFilter = document.querySelector("[data-library-tag-filters]");
   const colorFilter = document.querySelector("[data-library-color-filters]");
   let tagCatalog = initialTagCatalog;
+  let tagFilterIndex = createGlobalTagFilterIndex(tagCatalog);
+  let holidayIdentity = resolveHolidayFilterIdentity(tagCatalog);
+  let searchTextById = new Map();
 
-  function renderCurrent() {
-    renderGlobalTagFilter(tagFilter, tagCatalog, { inputPrefix: "library", optionsDataAttribute: "libraryFilterOptions", items: paperPacks });
+  function refreshSearchIndex() {
+    tagFilterIndex = createGlobalTagFilterIndex(tagCatalog);
+    holidayIdentity = resolveHolidayFilterIdentity(tagCatalog);
+    searchTextById = new Map(paperPacks.map((paperPack) => [
+      paperPack.id,
+      createPaperPackSearchText(paperPack, colorsById, tagCatalog, tagFilterIndex)
+    ]));
+  }
+
+  function refreshFilterOptions() {
+    renderGlobalTagFilter(tagFilter, tagCatalog, {
+      inputPrefix: "library",
+      optionsDataAttribute: "libraryFilterOptions",
+      items: paperPacks
+    });
+    refreshLibraryColorFilters(colorFilter, getAvailableColors(paperPacks, colorsById));
+  }
+
+  refreshSearchIndex();
+
+  function renderCurrent({ refreshColorOptions = false } = {}) {
     const filterState = getLibraryFilterState(
       input,
       tagFilter,
@@ -605,13 +642,18 @@ function initializeLibrarySearch(paperPackLibrary, paperPacks, colorsById, owner
       ownerFilter,
       holidayFilter
     );
-    const filteredPaperPacks = applyPaperPackFilters(paperPacks, filterState, colorsById, tagCatalog);
+    const filteredPaperPacks = applyPaperPackFilters(paperPacks, filterState, colorsById, tagCatalog, {
+      tagFilterIndex,
+      holidayIdentity,
+      searchTextById
+    });
     const hasActiveFilters = hasActivePaperPackFilters(filterState);
-
-    refreshLibraryColorFilters(
-      colorFilter,
-      getLibraryColorFilterOptions(paperPacks, filteredPaperPacks, filterState.selectedColors, colorsById)
-    );
+    if (refreshColorOptions) {
+      refreshLibraryColorFilters(
+        colorFilter,
+        getLibraryColorFilterOptions(paperPacks, filteredPaperPacks, filterState.selectedColors, colorsById)
+      );
+    }
 
     renderPaperPackLibrary(paperPackLibrary, filteredPaperPacks, colorsById, {
       query: filterState.query,
@@ -619,7 +661,8 @@ function initializeLibrarySearch(paperPackLibrary, paperPacks, colorsById, owner
       selectedColors: filterState.selectedColors,
       hasActiveFilters,
       totalCount: paperPacks.length,
-      sortOrder: sortControl?.value || "recently-added"
+      sortOrder: sortControl?.value || "recently-added",
+      searchIndexRevision: tagFilterIndex
     });
 
     if (clearAllButton) {
@@ -639,12 +682,13 @@ function initializeLibrarySearch(paperPackLibrary, paperPacks, colorsById, owner
 
   if (!form || !input) {
     return {
-      renderCurrent: () => renderPaperPackLibrary(paperPackLibrary, paperPacks, colorsById)
+      renderCurrent: () => renderPaperPackLibrary(paperPackLibrary, paperPacks, colorsById),
+      refreshSearchIndex,
+      refreshFilterOptions
     };
   }
 
-  renderGlobalTagFilter(tagFilter, tagCatalog, { inputPrefix: "library", optionsDataAttribute: "libraryFilterOptions", items: paperPacks });
-  refreshLibraryColorFilters(colorFilter, getAvailableColors(paperPacks, colorsById));
+  refreshFilterOptions();
   refreshOwnerFilter(ownerFilter, owners);
   initializeLibraryColorTypeahead(colorFilter, renderCurrent);
   input.addEventListener("input", renderCurrent);
@@ -653,10 +697,10 @@ function initializeLibrarySearch(paperPackLibrary, paperPacks, colorsById, owner
       "aria-pressed",
       String(favoritesButton.getAttribute("aria-pressed") !== "true")
     );
-    renderCurrent();
+    renderCurrent({ refreshColorOptions: true });
   });
-  ownerFilter?.addEventListener("change", renderCurrent);
-  holidayFilter?.addEventListener("change", renderCurrent);
+  ownerFilter?.addEventListener("change", () => renderCurrent({ refreshColorOptions: true }));
+  holidayFilter?.addEventListener("change", () => renderCurrent({ refreshColorOptions: true }));
   clearAllButton?.addEventListener("click", () => {
     input.value = "";
     favoritesButton?.setAttribute("aria-pressed", "false");
@@ -664,37 +708,42 @@ function initializeLibrarySearch(paperPackLibrary, paperPacks, colorsById, owner
     if (holidayFilter) holidayFilter.value = "";
     clearGlobalTagFilter(tagFilter);
     clearSelectedLibraryColors(colorFilter);
-    renderCurrent();
+    renderCurrent({ refreshColorOptions: true });
     input.focus();
   });
   clearTagsButton?.addEventListener("click", () => {
     clearGlobalTagFilter(tagFilter);
-    renderCurrent();
+    renderCurrent({ refreshColorOptions: true });
   });
   clearColorsButton?.addEventListener("click", () => {
     clearSelectedLibraryColors(colorFilter);
-    renderCurrent();
+    renderCurrent({ refreshColorOptions: true });
   });
   form.querySelectorAll("[data-library-toggle-filter]").forEach((toggle) => {
     toggle.addEventListener("click", () => toggleFilterSection(toggle));
   });
   tagFilter?.addEventListener("change", (event) => {
     synchronizeGlobalTagFilterChange(event.target, tagFilter);
-    renderCurrent();
+    renderCurrent({ refreshColorOptions: true });
   });
   sortControl?.addEventListener("change", renderCurrent);
   document.addEventListener("catalog:owners-updated", () => {
     refreshOwnerFilter(ownerFilter, owners);
-    renderCurrent();
+    refreshSearchIndex();
+    renderCurrent({ refreshColorOptions: true });
   });
   document.addEventListener("catalog:global-tags-updated", async () => {
     tagCatalog = await loadGlobalTagCatalog();
-    renderCurrent();
+    refreshSearchIndex();
+    refreshFilterOptions();
+    renderCurrent({ refreshColorOptions: true });
   });
   form.addEventListener("submit", (event) => event.preventDefault());
 
   return {
-    renderCurrent
+    renderCurrent,
+    refreshSearchIndex,
+    refreshFilterOptions
   };
 }
 
@@ -734,9 +783,13 @@ function updatePaperQuickFilterStates({ favoritesButton, ownerFilter, holidayFil
   }
 }
 
-function applyPaperPackFilters(paperPacks, filterState, colorsById, tagCatalog) {
+function applyPaperPackFilters(paperPacks, filterState, colorsById, tagCatalog, searchContext = {}) {
+  const normalizedQuery = normalizeFilterText(filterState.query);
   return paperPacks.filter((paperPack) =>
-    matchesPaperPackFilters(paperPack, filterState, colorsById, tagCatalog)
+    matchesPaperPackFilters(paperPack, filterState, colorsById, tagCatalog, {
+      ...searchContext,
+      normalizedQuery
+    })
   );
 }
 
@@ -778,7 +831,7 @@ function initializeLibraryColorTypeahead(container, renderCurrent) {
 
     if (removeButton) {
       removeSelectedLibraryColor(container, removeButton.dataset.removeLibraryColor);
-      renderCurrent();
+      renderCurrent({ refreshColorOptions: true });
       searchInput.focus();
       return;
     }
@@ -786,7 +839,7 @@ function initializeLibraryColorTypeahead(container, renderCurrent) {
     if (optionButton) {
       addSelectedLibraryColor(container, optionButton.dataset.libraryColorOption);
       searchInput.value = "";
-      renderCurrent();
+      renderCurrent({ refreshColorOptions: true });
       searchInput.focus();
     }
   });
@@ -939,24 +992,9 @@ function getLibraryColorFilterOptions(paperPacks, filteredPaperPacks, selectedCo
   }
 
   const selectedColorIds = new Set(selectedColors);
-  const filteredColors = getAvailableColors(filteredPaperPacks, colorsById);
-  const selectedColorOptions = [];
-  const remainingColorOptions = [];
-
-  for (const selectedColorId of selectedColors) {
-    const selectedColor = colorsById[selectedColorId];
-
-    if (selectedColor) {
-      selectedColorOptions.push(selectedColor);
-    }
-  }
-
-  for (const color of filteredColors) {
-    if (!selectedColorIds.has(color.id)) {
-      remainingColorOptions.push(color);
-    }
-  }
-
+  const selectedColorOptions = selectedColors.map((colorId) => colorsById[colorId]).filter(Boolean);
+  const remainingColorOptions = getAvailableColors(filteredPaperPacks, colorsById)
+    .filter((color) => !selectedColorIds.has(color.id));
   return [
     ...selectedColorOptions.sort(compareColorNames),
     ...remainingColorOptions.sort(compareColorNames)
@@ -997,11 +1035,11 @@ export function updateLibraryColorSelection(selectedColorIds = [], colorId, sele
   return [...ids];
 }
 
-export function matchesPaperPackFilters(paperPack, filterState, colorsById, tagCatalog) {
-  const normalizedQuery = normalizeFilterText(filterState.query);
+export function matchesPaperPackFilters(paperPack, filterState, colorsById, tagCatalog, searchContext = {}) {
+  const normalizedQuery = searchContext.normalizedQuery ?? normalizeFilterText(filterState.query);
+  const tagFilterIndex = searchContext.tagFilterIndex;
   const selectedColors = filterState.selectedColors || [];
-  const tagNames = getGlobalTagSearchNames(paperPack.tagIds || [], tagCatalog);
-  const matchesSelectedTags = matchesGlobalTagFilters(paperPack.tagIds || [], filterState.selectedTags, tagCatalog);
+  const matchesSelectedTags = matchesGlobalTagFilters(paperPack.tagIds || [], filterState.selectedTags, tagCatalog, tagFilterIndex);
   const matchesSelectedColors =
     selectedColors.length === 0 ||
     selectedColors.some((colorId) => (paperPack.colors || []).includes(colorId));
@@ -1017,8 +1055,9 @@ export function matchesPaperPackFilters(paperPack, filterState, colorsById, tagC
   if (!matchesHolidayFilter(
     paperPack.tagIds || [],
     filterState.holiday,
-    resolveHolidayFilterIdentity(tagCatalog),
-    tagCatalog
+    searchContext.holidayIdentity || resolveHolidayFilterIdentity(tagCatalog),
+    tagCatalog,
+    tagFilterIndex
   )) {
     return false;
   }
@@ -1035,21 +1074,26 @@ export function matchesPaperPackFilters(paperPack, filterState, colorsById, tagC
     return true;
   }
 
-  const searchableText = [
+  const indexedText = searchContext.searchTextById?.get(paperPack.id);
+  const searchableText = indexedText ?? createPaperPackSearchText(paperPack, colorsById, tagCatalog, tagFilterIndex);
+
+  return searchableText.includes(normalizedQuery);
+}
+
+function createPaperPackSearchText(paperPack, colorsById, tagCatalog, tagFilterIndex) {
+  return [
     paperPack.name,
     paperPack.owner,
     paperPack.releaseYear,
     paperPack.brand,
     paperPack.purchasedFrom,
-    ...tagNames,
+    ...getGlobalTagSearchNames(paperPack.tagIds || [], tagCatalog, tagFilterIndex),
     ...getSearchableColorText(paperPack, colorsById)
   ]
     .join(" ")
     .split(/\s+/)
     .map(normalizeFilterText)
     .join(" ");
-
-  return searchableText.includes(normalizedQuery);
 }
 
 function hasGlobalTagFilterSelection(selection = {}) {
@@ -1080,15 +1124,10 @@ function getSearchableColorText(paperPack, colorsById) {
 
 function renderPaperPackLibrary(container, paperPacks, colorsById, options = {}) {
   const sortOrder = options.sortOrder || "recently-added";
-  const availablePaperPacks = sortPaperPacks(
-    paperPacks.filter((paperPack) => normalizeAvailability(paperPack.availability) === "available"),
-    sortOrder
-  );
-  const notBoughtPaperPacks = sortPaperPacks(
-    paperPacks.filter((paperPack) => normalizeAvailability(paperPack.availability) === "not-bought"),
-    sortOrder
-  );
-  const usedUpPaperPacks = sortPaperPacks(paperPacks.filter(isPaperPackUsedUp), sortOrder);
+  const orderedPaperPacks = sortPaperPacks(paperPacks, sortOrder);
+  const availablePaperPacks = orderedPaperPacks.filter((paperPack) => normalizeAvailability(paperPack.availability) === "available");
+  const notBoughtPaperPacks = orderedPaperPacks.filter((paperPack) => normalizeAvailability(paperPack.availability) === "not-bought");
+  const usedUpPaperPacks = orderedPaperPacks.filter(isPaperPackUsedUp);
 
   updateLibraryResultCount({
     availableCount: availablePaperPacks.length,
@@ -1098,6 +1137,11 @@ function renderPaperPackLibrary(container, paperPacks, colorsById, options = {})
   });
 
   if (paperPacks.length === 0) {
+    paperPackTileRenderer([], {
+      keyOf: (paperPack) => paperPack.id,
+      identityOf: (paperPack) => [paperPack],
+      create: () => document.createElement("article")
+    });
     renderEmptyPaperPackLibrary(
       container,
       options.query,
@@ -1109,20 +1153,32 @@ function renderPaperPackLibrary(container, paperPacks, colorsById, options = {})
     return;
   }
 
+  const allVisiblePaperPacks = [...availablePaperPacks, ...usedUpPaperPacks, ...notBoughtPaperPacks];
+  const renderedTiles = paperPackTileRenderer(allVisiblePaperPacks, {
+    keyOf: (paperPack) => paperPack.id,
+    identityOf: (paperPack) => [
+      paperPack,
+      options.searchIndexRevision,
+      ...(paperPack.colors || []).map((colorId) => colorsById[colorId]),
+      ...(paperPack.patterns || []).map(getPatternImageSource)
+    ],
+    create: (paperPack) => createPaperPackCard(paperPack, colorsById)
+  });
+  const tilesById = new Map(allVisiblePaperPacks.map((paperPack, index) => [paperPack.id, renderedTiles[index]]));
   const sections = [];
 
   if (availablePaperPacks.length > 0) {
-    sections.push(createPaperPackGridSection(availablePaperPacks, colorsById));
+    sections.push(createPaperPackGridSection(availablePaperPacks, tilesById));
   } else {
     sections.push(createAvailablePaperPackEmptyMessage(options));
   }
 
   if (usedUpPaperPacks.length > 0) {
-    sections.push(createInactivePaperPackSection(usedUpPaperPacks, colorsById, "Used Up"));
+    sections.push(createInactivePaperPackSection(usedUpPaperPacks, tilesById, "Used Up"));
   }
 
   if (notBoughtPaperPacks.length > 0) {
-    sections.push(createInactivePaperPackSection(notBoughtPaperPacks, colorsById, "Not Bought"));
+    sections.push(createInactivePaperPackSection(notBoughtPaperPacks, tilesById, "Not Bought"));
   }
 
   container.replaceChildren(...sections);
@@ -1146,11 +1202,11 @@ function updateLibraryResultCount({ availableCount, totalCount, usedUpCount, not
   resultCount.textContent = `Showing ${visibleLabel} available of ${totalLabel} ${packLabel}.${usedUpLabel}${notBoughtLabel}`;
 }
 
-function createPaperPackGridSection(paperPacks, colorsById) {
+function createPaperPackGridSection(paperPacks, tilesById) {
   const section = document.createElement("div");
 
   section.className = "library-pack-section library-pack-grid";
-  section.append(...paperPacks.map((paperPack) => createPaperPackCard(paperPack, colorsById)));
+  section.append(...paperPacks.map((paperPack) => tilesById.get(paperPack.id)));
 
   return section;
 }
@@ -1168,7 +1224,7 @@ function createAvailablePaperPackEmptyMessage(options = {}) {
   return message;
 }
 
-function createInactivePaperPackSection(paperPacks, colorsById, label) {
+function createInactivePaperPackSection(paperPacks, tilesById, label) {
   const section = document.createElement("details");
   const summary = document.createElement("summary");
   const title = document.createElement("span");
@@ -1180,7 +1236,7 @@ function createInactivePaperPackSection(paperPacks, colorsById, label) {
   title.textContent = `${label} (${paperPacks.length})`;
   hint.textContent = "Hidden below available packs";
   grid.className = "library-pack-grid used-up-pack-grid";
-  grid.append(...paperPacks.map((paperPack) => createPaperPackCard(paperPack, colorsById)));
+  grid.append(...paperPacks.map((paperPack) => tilesById.get(paperPack.id)));
   summary.append(title, hint);
   section.append(summary, grid);
 
@@ -1284,7 +1340,7 @@ function renderEmptyPaperPackLibrary(
   container.replaceChildren(message);
 }
 
-function initializePaperPackSaves(paperPackLibrary, paperPacks, colorsById, renderCurrentLibrary) {
+function initializePaperPackSaves(paperPackLibrary, paperPacks, colorsById, renderCurrentLibrary, refreshSearchIndex = () => {}) {
   document.addEventListener("paper-pack:save", (event) => {
     const paperPack = event.detail?.paperPack;
     const mode = event.detail?.mode || "add";
@@ -1303,6 +1359,7 @@ function initializePaperPackSaves(paperPackLibrary, paperPacks, colorsById, rend
       paperPacks.splice(existingIndex, 1, packToSave);
     }
 
+    refreshSearchIndex();
     renderCurrentLibrary();
 
     event.detail.saveComplete = preparePaperPackImagesForSave(packToSave)
@@ -1312,6 +1369,7 @@ function initializePaperPackSaves(paperPackLibrary, paperPacks, colorsById, rend
         await savePaperPack(preparedPack);
         await hydratePaperPackImageSources([preparedPack], { preferThumbnail: true });
         replacePaperPack(paperPacks, preparedPack);
+        refreshSearchIndex();
         renderCurrentLibrary();
         document.dispatchEvent(new CustomEvent("catalog:paper-pack-saved"));
 

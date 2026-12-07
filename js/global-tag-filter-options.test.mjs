@@ -279,5 +279,8 @@ test('all Library integrations supply their complete collection before evaluatin
   assert.match(stampSource, /filters\.refreshCatalog\(libraryCatalog, displayedRecords\)/);
   assert.ok(paperSource.indexOf('items: paperPacks') < paperSource.indexOf('const filterState = getLibraryFilterState'));
   assert.ok(cardSource.indexOf('items: cards') < cardSource.indexOf('const selectedTags = readGlobalTagFilter'));
-  assert.ok(stampSource.indexOf('filters.refreshCatalog(libraryCatalog, displayedRecords)') < stampSource.indexOf('const visible = filterStampDieSets'));
+  const stampRefresh = stampSource.slice(stampSource.indexOf('async function refresh()'), stampSource.indexOf('async function openForm('));
+  assert.ok(stampRefresh.indexOf('filters.refreshCatalog(libraryCatalog, displayedRecords)') < stampRefresh.indexOf('renderCurrent();'));
+  const stampRender = stampSource.slice(stampSource.indexOf('function renderCurrent()'), stampSource.indexOf('gallery.addEventListener'));
+  assert.doesNotMatch(stampRender, /filters\.refreshCatalog/);
 });
